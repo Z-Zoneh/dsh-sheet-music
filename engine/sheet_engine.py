@@ -1054,9 +1054,12 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
 
     # Resolved after the download so that "beside the audio file" means the
     # caller's own directory for a local file, instead of the current working
-    # directory of whatever process happens to be hosting this engine.
+    # directory of whatever process happens to be hosting this engine. A link
+    # has no directory of its own, so it falls back to the caller's cwd rather
+    # than the throwaway download directory the engine is about to forget.
     if not outdir:
-        outdir = (workdir if re.match(r"^https?://", str(path_or_url))
+        outdir = (os.path.join(os.getcwd(), "sheet_out")
+                  if re.match(r"^https?://", str(path_or_url))
                   else os.path.join(os.path.dirname(os.path.abspath(local)), "sheet_out"))
     os.makedirs(outdir, exist_ok=True)
 
