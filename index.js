@@ -28,6 +28,39 @@ const DEFAULT_INSTALL_TIMEOUT_MS = 20 * 60 * 1000
 /** The engine's third-party dependencies, in the order they are installed. */
 const ENGINE_REQUIREMENTS = ['librosa', 'mido', 'soundfile', 'scipy', 'yt-dlp']
 
+/** The canonical package index, tried first when the user pins nothing. */
+const DEFAULT_INDEX_URL = 'https://pypi.org/simple'
+
+/**
+ * Mirrors to fall back on. `pypi.org` is the right default for most machines,
+ * but from some networks (mainland China especially) it is slow enough that a
+ * full install cannot finish inside any sane budget — measured at ~117s to
+ * fetch a single wheel where the Tsinghua mirror took 2s. Pinning only the
+ * canonical index therefore turns a working network into "the plugin is
+ * broken", so we measure instead of assuming.
+ */
+const FALLBACK_INDEX_URLS = [
+  'https://pypi.tuna.tsinghua.edu.cn/simple',
+  'https://mirrors.aliyun.com/pypi/simple',
+]
+
+/**
+ * The package a speed probe downloads. It must be a LARGE wheel, because the
+ * failure this guards against only shows up under real transfer size: measured
+ * on the network that motivated this code, a tiny pure-Python wheel (`mido`)
+ * came back in 2.8s from pypi.org versus 0.6s from the Tsinghua mirror — both
+ * "fine" — while a NumPy wheel took 74.9s versus 1.4s. The engine's real
+ * dependencies (numpy, scipy, numba, llvmlite) are all in NumPy's weight class,
+ * so NumPy is what a probe has to measure.
+ */
+const INDEX_PROBE_PACKAGE = 'numpy'
+
+/** Wall clock for deciding whether one index is reachable enough to use. */
+const INDEX_PROBE_TIMEOUT_MS = 8000
+
+/** A probe this fast settles the question; no need to measure the rest. */
+const INDEX_PROBE_GOOD_MS = 5000
+
 const IS_WINDOWS = process.platform === 'win32'
 
 /**
@@ -115,6 +148,99 @@ function basePythonCandidates(config) {
 }
 
 /**
+ * Time one `pip download` against an index, used only as a reachability and
+ * speed probe. Returns the elapsed milliseconds, or null when it failed or
+ * blew the probe budget.
+ */
+async function probeIndex(indexUrl, python, signal) {
+  const started = Date.now()
+  // A throwaway destination: the point is the round trip, not the wheel.
+  const scratch = path.join(os.tmpdir(), `dsh-sheet-probe-${process.pid}`)
+  // `run` only reaps its child when a signal aborts, and a probe that loses the
+  // race is precisely the case we must not leave downloading, so the probe owns
+  // a controller and aborts it on the way out.
+  const ctl = new AbortController()
+  const relay = () => ctl.abort()
+  if (signal) {
+    if (signal.aborted) ctl.abort()
+    else signal.addEventListener('abort', relay, { once: true })
+  }
+  let timer
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      ctl.abort()
+      resolve(null)
+    }, INDEX_PROBE_TIMEOUT_MS)
+  })
+  try {
+    mkdirSync(scratch, { recursive: true })
+    const attempt = run(
+      python,
+      [
+        '-m',
+        'pip',
+        'download',
+        '--disable-pip-version-check',
+        '--no-input',
+        '--no-deps',
+        // A cached wheel would answer from disk on every index and make them all
+        // look equally fast, which is the opposite of what we are measuring.
+        '--no-cache-dir',
+        '--dest',
+        scratch,
+        '--index-url',
+        indexUrl,
+        INDEX_PROBE_PACKAGE,
+      ],
+      ctl.signal,
+    )
+    const result = await Promise.race([attempt, budget])
+    if (result === null || result.code !== 0) return null
+    return Date.now() - started
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    ctl.abort()
+    if (signal) signal.removeEventListener('abort', relay)
+    try {
+      rmSync(scratch, { recursive: true, force: true })
+    } catch {
+      // Best effort only.
+    }
+  }
+}
+
+/**
+ * Choose the package index to install from, fastest reachable first.
+ *
+ * A pinned index (`config.pipIndex` / `SHEET_PIP_INDEX`) is honoured exactly as
+ * given and never second-guessed. Otherwise the canonical index is measured
+ * against the mirrors above and the quickest one wins, so a slow-but-technically
+ * -reachable pypi.org cannot silently consume the entire install budget.
+ */
+async function chooseIndexUrl(config, python, signal, log) {
+  const pinned =
+    (typeof config.pipIndex === 'string' && config.pipIndex.trim()) || process.env.SHEET_PIP_INDEX || ''
+  if (pinned) return pinned
+
+  const candidates = [DEFAULT_INDEX_URL, ...FALLBACK_INDEX_URLS]
+  let best = null
+  for (const url of candidates) {
+    const ms = await probeIndex(url, python, signal)
+    if (ms === null) {
+      log(`package index unreachable or too slow, skipping: ${url}`)
+      continue
+    }
+    log(`package index reachable in ${(ms / 1000).toFixed(1)}s: ${url}`)
+    if (best === null || ms < best.ms) best = { url, ms }
+    if (ms <= INDEX_PROBE_GOOD_MS) break
+  }
+  if (best === null) return DEFAULT_INDEX_URL
+  return best.url
+}
+
+/**
  * Build a private venv and install the engine's dependencies into it.
  *
  * This is what makes the bundle installable by a stranger: `librosa` and
@@ -134,10 +260,6 @@ async function provisionVenv(config, signal, log) {
   if (await canImportEngineDeps(python, signal)) return python
 
   const venvDir = path.join(home, 'venv')
-  const indexUrl =
-    (typeof config.pipIndex === 'string' && config.pipIndex.trim()) ||
-    process.env.SHEET_PIP_INDEX ||
-    'https://pypi.org/simple'
 
   let base = null
   for (const exe of basePythonCandidates(config)) {
@@ -163,7 +285,12 @@ async function provisionVenv(config, signal, log) {
     return null
   }
 
-  const pip = [
+  const chosen = await chooseIndexUrl(config, python, signal, log)
+  // The chosen index goes first; the others stay as fallbacks in case it was
+  // merely the fastest of a bad bunch and still cannot finish the install.
+  const indexUrls = [chosen, ...[DEFAULT_INDEX_URL, ...FALLBACK_INDEX_URLS].filter((url) => url !== chosen)]
+
+  const pip = (indexUrl) => [
     '-m',
     'pip',
     'install',
@@ -175,22 +302,51 @@ async function provisionVenv(config, signal, log) {
   ]
   log(`installing ${ENGINE_REQUIREMENTS.join(', ')} — this happens once and can take a few minutes`)
   const installTimeoutMs = config.installTimeoutMs || DEFAULT_INSTALL_TIMEOUT_MS
-  let timer
-  const budget = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`dependency install exceeded ${installTimeoutMs} ms`)), installTimeoutMs)
-  })
-  try {
-    const installed = await Promise.race([run(python, pip, signal, log), budget])
-    if (installed.code !== 0) {
-      log(`dependency install failed: ${installed.stderr.trim().split('\n').slice(-4).join(' | ')}`)
-      return null
+  const deadline = Date.now() + installTimeoutMs
+  let lastError = null
+  for (const [attempt, indexUrl] of indexUrls.entries()) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      lastError = `dependency install exceeded ${installTimeoutMs} ms`
+      break
     }
-  } catch (error) {
-    log(`dependency install failed: ${error.message}`)
-    return null
-  } finally {
-    clearTimeout(timer)
+    if (attempt > 0) log(`retrying the install from ${indexUrl}`)
+    // Each attempt owns a controller so that losing the race kills its pip
+    // process. Otherwise the next index would start installing into the same
+    // venv while the previous install is still writing to it.
+    const ctl = new AbortController()
+    const relay = () => ctl.abort()
+    if (signal) {
+      if (signal.aborted) ctl.abort()
+      else signal.addEventListener('abort', relay, { once: true })
+    }
+    let timer
+    const budget = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort()
+        reject(new Error(`dependency install exceeded ${installTimeoutMs} ms`))
+      }, remaining)
+    })
+    try {
+      const installed = await Promise.race([run(python, pip(indexUrl), ctl.signal, log), budget])
+      if (installed.code === 0) {
+        lastError = null
+        break
+      }
+      lastError = installed.stderr.trim().split('\n').slice(-4).join(' | ')
+      log(`dependency install failed: ${lastError}`)
+    } catch (error) {
+      lastError = error.message
+      log(`dependency install failed: ${error.message}`)
+    } finally {
+      clearTimeout(timer)
+      ctl.abort()
+      if (signal) signal.removeEventListener('abort', relay)
+    }
+    // Stop as soon as there is not enough time left to be worth starting again.
+    if (deadline - Date.now() < 30_000) break
   }
+  if (lastError !== null) return null
 
   return (await canImportEngineDeps(python, signal)) ? python : null
 }
