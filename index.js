@@ -486,7 +486,8 @@ function makeTool(ctx, config) {
         },
         outdir: {
           type: 'string',
-          description: 'Directory for the output files. Defaults to a folder named after the song, beside the audio file.',
+          description:
+            'Directory for the output files. A relative path resolves against the session working directory. Defaults to a sheet_out folder beside the audio file, or in the session directory for a link.',
         },
         title: { type: 'string', description: 'Song title used for the output file names and headings' },
         bpm: { type: 'number', description: 'Tempo hint in BPM, when the user already knows it' },
@@ -558,10 +559,16 @@ function makeTool(ctx, config) {
       // against the plugin's own cwd: the run "succeeded", but the files landed
       // somewhere the caller never asked for and the reported paths did not
       // exist in the session workspace.
-      const resolvedOutdir =
-        !args.outdir || path.isAbsolute(String(args.outdir))
+      // A downloaded link has no "beside the audio file", so leaving the
+      // default to the engine would drop the chart into the throwaway download
+      // directory, where it is unreachable as soon as the call returns.
+      const resolvedOutdir = args.outdir
+        ? path.isAbsolute(String(args.outdir))
           ? args.outdir
           : path.resolve(sessionCwd || process.cwd(), String(args.outdir))
+        : looksLikeUrl
+          ? path.resolve(sessionCwd || process.cwd(), 'sheet_out')
+          : undefined
       if (!looksLikeUrl && !existsSync(resolvedSource)) {
         throw new Error(
           `sheet: no such audio file: ${resolvedSource}` +

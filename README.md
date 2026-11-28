@@ -44,7 +44,7 @@ The first transcription provisions a private Python environment under `~/.cache/
 | parameter | type | meaning |
 | --- | --- | --- |
 | `source` | string, **required** | local audio path (`mp3`/`wav`/`m4a`/`flac`/`ogg`…), or an `http(s)` URL (Bilibili / YouTube) to download first |
-| `outdir` | string | output directory; defaults to a folder named after the song beside the audio |
+| `outdir` | string | output directory; relative paths resolve against the session working directory. Defaults to `sheet_out` beside the audio, or `sheet_out` in the session directory when `source` is a link |
 | `title` | string | song title used for file names and headings |
 | `bpm` | number | tempo hint, when the user already knows it |
 | `key` | string | key hint such as `G`, `Am`, `F#m`; overrides detection |
