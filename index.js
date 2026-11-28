@@ -25,8 +25,18 @@ const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 /** Wall clock for the one-off dependency install. */
 const DEFAULT_INSTALL_TIMEOUT_MS = 20 * 60 * 1000
 
-/** The engine's third-party dependencies, in the order they are installed. */
-const ENGINE_REQUIREMENTS = ['librosa', 'mido', 'soundfile', 'scipy', 'yt-dlp']
+/**
+ * The engine's third-party dependencies, in the order they are installed.
+ *
+ * `av` (PyAV) is not optional: `soundfile` cannot open the compressed formats
+ * people actually throw at this tool (`m4a`/`m4s`/`mp3` raise LibsndfileError),
+ * and the engine's decoder falls back to PyAV for exactly those. Leaving it out
+ * made the plugin install cleanly and then fail on the first real request.
+ */
+const ENGINE_REQUIREMENTS = ['librosa', 'mido', 'soundfile', 'scipy', 'av', 'yt-dlp']
+
+/** What a usable interpreter must be able to import. */
+const ENGINE_IMPORT_PROBE = 'import av, librosa, numpy, scipy, soundfile'
 
 /** The canonical package index, tried first when the user pins nothing. */
 const DEFAULT_INDEX_URL = 'https://pypi.org/simple'
@@ -130,7 +140,7 @@ let managedHomeCache
 async function canImportEngineDeps(exe, signal) {
   if (!exe) return false
   try {
-    const probe = await run(exe, ['-c', 'import librosa, numpy, scipy, soundfile'], signal)
+    const probe = await run(exe, ['-c', ENGINE_IMPORT_PROBE], signal)
     return probe.code === 0
   } catch {
     return false
@@ -277,6 +287,15 @@ async function provisionVenv(config, signal, log) {
   if (!base) {
     log('no base Python with the venv module was found')
     return null
+  }
+
+  // A previous run may have died mid-install (slow index, killed process,
+  // sleep) and left a half-populated environment behind. Its `python` exists,
+  // so `venv` would be a no-op on top of it and the install below would
+  // look like it succeeded while `av` or `librosa` stayed missing forever.
+  if (existsSync(venvDir)) {
+    log('discarding a previously interrupted environment')
+    rmSync(venvDir, { recursive: true, force: true })
   }
 
   const created = await run(base, ['-m', 'venv', venvDir], signal)
@@ -492,7 +511,14 @@ function makeTool(ctx, config) {
       schema: OUTPUT_SCHEMA,
       render: (_args, value) => [{ type: 'text', text: render(value) }],
     },
-    timeoutMs: DEFAULT_TIMEOUT_MS + 30_000,
+    // The host applies this to the whole call, and a first call may have to
+    // provision the Python environment first. Declaring only the transcription
+    // budget would let the host kill a call that is still legitimately
+    // installing — the cap has to cover every phase it encloses.
+    timeoutMs:
+      (config.installTimeoutMs || DEFAULT_INSTALL_TIMEOUT_MS) +
+      (config.timeoutMs || DEFAULT_TIMEOUT_MS) +
+      30_000,
     isConcurrencySafe: () => true,
     presentCall: (args) => ({
       card: 'generic',
@@ -544,7 +570,7 @@ function makeTool(ctx, config) {
           ? `py -3 -m venv %USERPROFILE%\\.cache\\dsh-sheet\\venv && %USERPROFILE%\\.cache\\dsh-sheet\\venv\\Scripts\\pip install ${reqs}`
           : `python3 -m venv ~/.cache/dsh-sheet/venv && ~/.cache/dsh-sheet/venv/bin/pip install ${reqs}`
         throw new Error(
-          'sheet: no Python interpreter with librosa/numpy/scipy/soundfile was found, and a private ' +
+          'sheet: no Python interpreter with av/librosa/numpy/scipy/soundfile was found, and a private ' +
             'environment could not be provisioned automatically. Install Python 3.9+, then run: ' +
             hint +
             ' — or set the bundle config key "python" (or the SHEET_PYTHON environment variable) to an ' +
