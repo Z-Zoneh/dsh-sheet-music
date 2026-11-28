@@ -1043,9 +1043,6 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
         if progress:
             progress(msg)
 
-    outdir = outdir or os.path.join(os.getcwd(), "sheet_out")
-    os.makedirs(outdir, exist_ok=True)
-
     meta = {"source": str(path_or_url)}
     workdir = tempfile.mkdtemp(prefix="sheet_")
     local = str(path_or_url)
@@ -1054,6 +1051,14 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
         local, info = download_audio(str(path_or_url), workdir)
         meta.update({k: v for k, v in info.items() if v is not None})
         meta["local_file"] = local
+
+    # Resolved after the download so that "beside the audio file" means the
+    # caller's own directory for a local file, instead of the current working
+    # directory of whatever process happens to be hosting this engine.
+    if not outdir:
+        outdir = (workdir if re.match(r"^https?://", str(path_or_url))
+                  else os.path.join(os.path.dirname(os.path.abspath(local)), "sheet_out"))
+    os.makedirs(outdir, exist_ok=True)
 
     say("解码音频 ...")
     y, sr, dur = load_audio(local, sr=SR)
