@@ -553,6 +553,15 @@ function makeTool(ctx, config) {
       }
       const resolvedSource =
         looksLikeUrl || path.isAbsolute(source) ? source : path.resolve(sessionCwd || process.cwd(), source)
+      // `outdir` is a user-facing location just like `source`, so it needs the
+      // same anchoring. Passing it through untouched made the engine resolve it
+      // against the plugin's own cwd: the run "succeeded", but the files landed
+      // somewhere the caller never asked for and the reported paths did not
+      // exist in the session workspace.
+      const resolvedOutdir =
+        !args.outdir || path.isAbsolute(String(args.outdir))
+          ? args.outdir
+          : path.resolve(sessionCwd || process.cwd(), String(args.outdir))
       if (!looksLikeUrl && !existsSync(resolvedSource)) {
         throw new Error(
           `sheet: no such audio file: ${resolvedSource}` +
@@ -582,7 +591,7 @@ function makeTool(ctx, config) {
       // progress text to stdout and would corrupt an inline JSON payload.
       const summaryPath = path.join(os.tmpdir(), `sheet-summary-${process.pid}-${Date.now()}.json`)
       const cli = [ENGINE, resolvedSource, '--json-out', summaryPath]
-      if (args.outdir) cli.push('--outdir', String(args.outdir))
+      if (resolvedOutdir) cli.push('--outdir', String(resolvedOutdir))
       if (args.title) cli.push('--title', String(args.title))
       if (typeof args.bpm === 'number' && Number.isFinite(args.bpm)) cli.push('--bpm', String(args.bpm))
       if (args.key) cli.push('--key', String(args.key))
