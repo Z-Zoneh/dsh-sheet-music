@@ -68,13 +68,14 @@ The first transcription provisions a private Python environment under `~/.cache/
 | `python` | `SHEET_PYTHON` | an interpreter that already has the engine's dependencies |
 | `basePython` | `SHEET_BASE_PYTHON` | the interpreter used to *create* the private venv |
 | `home` | `SHEET_HOME` | where the private venv lives |
-| `pipIndex` | `SHEET_PIP_INDEX` | pip index URL (use a mirror where PyPI is slow) |
+| `pipIndex` | `SHEET_PIP_INDEX` | pin a pip index URL (skips the automatic speed probe) |
 | `autoInstall` | — | set `false` to forbid provisioning entirely |
 | `timeoutMs` / `installTimeoutMs` | — | wall-clock budgets |
 
 ## Requirements / 依赖
 
-- A **Python 3.9+** interpreter reachable as `python3`, `python` or via config. The engine uses `librosa`, `numpy`, `scipy`, `soundfile`, `mido` and `yt-dlp`; audio decoding for `m4a`/`m4s` also uses PyAV. **No system `ffmpeg` is required** — `soundfile`/PyAV handle decoding.
+- A **Python 3.9+** interpreter reachable as `python3`, `python` or via config. The engine uses `librosa`, `numpy`, `scipy`, `soundfile`, `mido`, `yt-dlp` and **PyAV** (`av`). PyAV is not optional: `soundfile` cannot open `m4a`/`m4s`/`mp3`, and those are exactly the formats people hand this tool. **No system `ffmpeg` is required** — `soundfile`/PyAV decode on their own.
+- The first run needs those packages. If the interpreter above lacks them, the bundle creates a private venv itself — no manual setup. It measures candidate package indexes and picks the fastest instead of assuming PyPI is reachable: on some networks `pypi.org` needed ~117 s for a single wheel where the Tsinghua mirror took 2 s, which is the difference between a working install and a 20-minute timeout. Pin `pipIndex` (or `SHEET_PIP_INDEX`) to skip the probe and use a specific index.
 - No `@deepseek-ai/*` imports: the tool is registered as a raw JSON-Schema definition, so the bundle works without out-of-tree package resolution.
 
 ## Accuracy / 精度

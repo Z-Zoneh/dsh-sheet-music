@@ -1,6 +1,6 @@
 {
   "name": "dsh-sheet-music",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Transcribe audio or a video link into a chord chart, numbered notation (简谱) and MIDI — a DeepSeek Harness bundle.",
   "type": "module",
   "license": "MIT",
