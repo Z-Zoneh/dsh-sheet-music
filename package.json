@@ -1,0 +1,48 @@
+{
+  "name": "dsh-sheet-music",
+  "version": "1.0.0",
+  "description": "Transcribe audio or a video link into a chord chart, numbered notation (简谱) and MIDI — a DeepSeek Harness bundle.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "chord",
+    "transcription",
+    "sheet-music",
+    "jianpu",
+    "audio"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "engine",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Z-Zoneh/dsh-sheet-music.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Z-Zoneh/dsh-sheet-music/issues"
+  },
+  "homepage": "https://github.com/Z-Zoneh/dsh-sheet-music#readme"
+}
