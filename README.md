@@ -99,6 +99,10 @@ Melody extraction on the same piano excerpt: **F1 0.88**, 33/33 ground-truth not
 
 On real commercial recordings accuracy varies with how dense and how processed the mix is — treat the output as a strong first draft, not a definitive score.
 
+## Changelog / 更新日志
+
+See [CHANGELOG.md](CHANGELOG.md). 见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## Licence
 
 MIT
