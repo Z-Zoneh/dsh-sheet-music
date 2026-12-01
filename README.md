@@ -26,6 +26,10 @@ A [DeepSeek Harness](https://github.com/deepseek-ai) bundle that transcribes a s
 - **Lead melody → 简谱** — harmonic salience plus Viterbi continuity tracking, quantised to a musical grid.
   谐波显著性 + Viterbi 连续性跟踪提取主旋律。
 - **Sections** — A/B/C form table from harmonic-similarity clustering.
+- **Form analysis (曲式分析)** — bar-level segmentation using a Foote checkerboard-kernel novelty curve whose significant peaks become boundaries (robust where neighbouring sections share chords, which defeats cohesion-maximising DPs), roman-numeral harmonic skeleton, cadences, recurring progressions and melodic motifs. Section labels are material-based, so `A B A` is a real rounded binary/ternary return.
+  曲式分析：小节级切分 + 罗马数字和声骨架 + 终止式 + 和弦套子 + 旋律动机；同一字母严格代表同一材料再现。
+- **Music appreciation (音乐鉴赏)** — a listening guide built from the measurements, with every claim tagged 「测量」or「推断」and a closing section on what the report cannot see.
+  音乐鉴赏报告：结构导览、和声色彩、旋律特征、建议听点；测量与推断分开标注，并列出报告看不到的东西。
 
 ## Install / 安装
 
@@ -51,6 +55,7 @@ The first transcription provisions a private Python environment under `~/.cache/
 | `beatsPerBar` | number | time-signature numerator, default `4` |
 | `maxDuration` | number | only transcribe the first N seconds |
 | `staticPct` | number | percentile of the per-pitch-class noise floor to subtract (default `5`; `0` disables). Raise it on a recording with a constant low hum |
+| `maxSections` | number | upper bound on the number of form sections (default `12`) |
 
 ## Output files / 输出文件
 
@@ -58,6 +63,8 @@ The first transcription provisions a private Python environment under `~/.cache/
 | --- | --- |
 | `<slug>.chords.txt` | key, BPM, form table, per-beat chord timeline, per-bar chord table |
 | `<slug>.jianpu.txt` | 简谱: scale degree + octave marks + duration marks, with a note list |
+| `<slug>.form.txt` | **form analysis**: section table, roman-numeral harmonic skeleton, cadences, recurring progressions, melodic motifs, dynamics curve |
+| `<slug>.appreciation.txt` | **music appreciation**: structure guide, harmonic colour, melodic traits, listening tips — each claim tagged measurement or inference |
 | `<slug>.mid` | three-track MIDI (tempo/key signature, lead melody, chords) |
 | `<slug>.json` | the structured result |
 

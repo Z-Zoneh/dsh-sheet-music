@@ -24,6 +24,16 @@ warnings.filterwarnings("ignore")
 
 import numpy as np
 
+# 曲式分析 / 音乐鉴赏: 独立模块, 只消费本引擎已算出的中间量, 不重复解码音频.
+# 缺少该文件时引擎其余功能照常工作.
+try:
+    import music_analysis as _ma
+except ImportError:                                   # pragma: no cover
+    try:
+        from . import music_analysis as _ma            # 作为包导入时
+    except ImportError:
+        _ma = None
+
 SR = 22050          # 分析采样率
 HOP = 512           # 帧移 (23.2 ms @22050)
 FRAME = 2048
@@ -1037,7 +1047,8 @@ def downbeat_offset(oenv, beats, bpb=4):
 
 def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
             key_hint=None, beats_per_bar=4, max_duration=None,
-            progress=None, melody_min_conf=0.06, static_pct=5.0):
+            progress=None, melody_min_conf=0.06, static_pct=5.0,
+            max_sections=12):
     t0 = time.time()
     def say(msg):
         if progress:
@@ -1130,6 +1141,27 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
     if downbeat <= 0:
         downbeat = downbeat_offset(oenv, beats, beats_per_bar) or 0
 
+    bars_all = bar_table(chords, beats_per_bar, downbeat)
+
+    # 曲式分析 / 音乐鉴赏: 用同一批中间量做, 不重复解码.
+    # 它同时给出比旧 segment_sections 更可靠的段落划分, 因此优先采用.
+    form = None
+    sections = None
+    if _ma is not None:
+        try:
+            form = _ma.analyze_music(
+                y=y, harm=harm, M=M, oenv=oenv, beats=beats, sr=sr, bpm=bpm,
+                beats_per_bar=beats_per_bar, downbeat=downbeat, chords=chords,
+                bars=bars_all, key_info=key_info, notes=notes,
+                duration=meta.get("duration", 0.0), max_sections=max_sections)
+            sections = form.get("sections") or None
+        except Exception as e:                        # 曲式分析失败不影响扒谱主流程
+            form = None
+            say("曲式分析跳过 (%s)" % e)
+    if not sections:
+        say("分析曲式 (基础模式) ...")
+        sections = segment_sections(y, sr, beats, bpm)
+
     say("生成输出 ...")
     slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", str(title)).strip("_")[:60] or "sheet"
     files = {}
@@ -1150,6 +1182,21 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
     p = os.path.join(outdir, slug + ".mid")
     write_midi(p, notes, bars, bpm, tonic_pc, mode, beats_per_bar)
     files["midi"] = p
+
+    # 曲式分析 / 音乐鉴赏报告 (两个独立 txt, 便于直接阅读与分享)
+    form_text = appreciation_text = None
+    if form is not None:
+        form_text = _ma.render_form(title, meta, form)
+        p = os.path.join(outdir, slug + ".form.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(form_text + "\n")
+        files["form"] = p
+
+        appreciation_text = _ma.render_appreciation(title, meta, form)
+        p = os.path.join(outdir, slug + ".appreciation.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(appreciation_text + "\n")
+        files["appreciation"] = p
 
     data = {
         "title": title,
@@ -1173,13 +1220,18 @@ def analyze(path_or_url, outdir=None, title=None, bpm_hint=None,
         "chord_count": len(chords),
         "elapsed_sec": round(time.time() - t0, 1),
     }
+    if form is not None:
+        data["form"] = form
+        data["form_summary"] = _ma.summarize(form)
     p = os.path.join(outdir, slug + ".json")
     with open(p, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     files["json"] = p
 
     return {"title": title, "files": files, "data": data, "chord_text": chord_text,
-            "jianpu_text": jp_text, "elapsed": round(time.time() - t0, 1)}
+            "jianpu_text": jp_text, "form_text": form_text,
+            "appreciation_text": appreciation_text,
+            "form": form, "elapsed": round(time.time() - t0, 1)}
 
 
 def main(argv=None):
@@ -1194,6 +1246,8 @@ def main(argv=None):
     ap.add_argument("--melody-min-conf", type=float, default=0.06)
     ap.add_argument("--static-pct", type=float, default=5.0,
                     help="逐音级静态底噪扣减的分位数 (0 关闭, 默认 5)")
+    ap.add_argument("--max-sections", type=int, default=12,
+                    help="曲式分析最多切多少段 (默认 12)")
     ap.add_argument("--json", action="store_true", help="把摘要 JSON 打到 stdout")
     ap.add_argument("--json-out", default=None,
                     help="把摘要 JSON 写入指定文件 (避免与下载器输出混流)")
@@ -1206,7 +1260,7 @@ def main(argv=None):
                   bpm_hint=args.bpm, key_hint=args.key,
                   beats_per_bar=args.beats_per_bar, max_duration=args.max_duration,
                   progress=prog, melody_min_conf=args.melody_min_conf,
-                  static_pct=args.static_pct)
+                  static_pct=args.static_pct, max_sections=args.max_sections)
 
     if args.json or args.json_out:
         d = res["data"]
@@ -1227,6 +1281,10 @@ def main(argv=None):
             "chordChart": res["chord_text"],
             "jianpu": res["jianpu_text"],
         }
+        if res.get("form") is not None:
+            summary["form"] = _ma.summarize(res["form"])
+            summary["formText"] = res["form_text"]
+            summary["appreciation"] = res["appreciation_text"]
         if args.json_out:
             with open(args.json_out, "w", encoding="utf-8") as f:
                 json.dump(summary, f, ensure_ascii=False)
@@ -1236,9 +1294,14 @@ def main(argv=None):
         print(res["chord_text"])
         print()
         print(res["jianpu_text"])
+        if res.get("form_text"):
+            print()
+            print(res["form_text"])
+            print()
+            print(res["appreciation_text"])
         print()
         for k, v in res["files"].items():
-            print("%-8s %s" % (k, v))
+            print("%-12s %s" % (k, v))
     return 0
 
 

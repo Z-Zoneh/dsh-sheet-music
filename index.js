@@ -440,35 +440,73 @@ const OUTPUT_SCHEMA = {
         jianpu: { type: 'string' },
         midi: { type: 'string' },
         json: { type: 'string' },
+        form: { type: 'string' },
+        appreciation: { type: 'string' },
       },
       required: ['chords', 'jianpu', 'midi', 'json'],
       additionalProperties: false,
     },
     chordChart: { type: 'string' },
     jianpu: { type: 'string' },
+    form: {
+      type: 'object',
+      properties: {
+        formString: { type: 'string' },
+        formType: { type: 'string' },
+        formBasis: { type: 'string' },
+        sectionCount: { type: 'number' },
+        cadences: { type: 'number' },
+        cadenceList: { type: 'array', items: { type: 'string' } },
+        motifs: { type: 'number' },
+        borrowed: { type: 'number' },
+        colorChordRatio: { type: 'number' },
+        climax: { type: 'string' },
+        contrast: { type: 'number' },
+      },
+      additionalProperties: true,
+    },
+    formText: { type: 'string' },
+    appreciation: { type: 'string' },
   },
   required: ['title', 'files', 'chordChart', 'jianpu'],
   additionalProperties: false,
 }
 
 function render(value) {
+  const files = value.files || {}
   const lines = [
     `扒谱完成: ${value.title}`,
     `调性 ${value.key} (置信度 ${value.keyConfidence}) · BPM ${value.bpm} · 时长 ${value.duration} · 拍号 ${value.beatsPerBar}/4`,
     `和弦 ${value.chords} 个 · 旋律音符 ${value.notes} 个 · 计算耗时 ${value.elapsed}s`,
+  ]
+  if (value.form) {
+    const f = value.form
+    const bits = []
+    if (f.formString) bits.push(`曲式 ${f.formString}`)
+    if (f.formType) bits.push(f.formType)
+    if (typeof f.sectionCount === 'number') bits.push(`${f.sectionCount} 段`)
+    if (bits.length) lines.push(`曲式分析: ${bits.join(' · ')}`)
+  }
+  lines.push(
     '',
     '文件:',
-    `  和弦谱 ${value.files.chords}`,
-    `  简谱   ${value.files.jianpu}`,
-    `  MIDI   ${value.files.midi}`,
-    `  JSON   ${value.files.json}`,
+    `  和弦谱 ${files.chords}`,
+    `  简谱   ${files.jianpu}`,
+    `  MIDI   ${files.midi}`,
+    `  JSON   ${files.json}`,
+  )
+  if (files.form) lines.push(`  曲式   ${files.form}`)
+  if (files.appreciation) lines.push(`  鉴赏   ${files.appreciation}`)
+  lines.push(
     '',
     '--- 和弦谱 ---',
     value.chordChart,
     '',
     '--- 简谱 ---',
     value.jianpu,
-  ]
+  )
+  if (value.formText) lines.push('', '--- 曲式分析 ---', value.formText)
+  if (value.appreciation) lines.push('', '--- 音乐鉴赏 ---', value.appreciation)
   return lines.join('\n')
 }
 
@@ -504,6 +542,11 @@ function makeTool(ctx, config) {
           type: 'number',
           description:
             'Percentile used to subtract a constant per-pitch-class noise floor before chord detection (default 5). Raise it on a recording with a constant low hum or rumble; set 0 to disable.',
+        },
+        maxSections: {
+          type: 'number',
+          description:
+            'Upper bound on the number of form sections in the form analysis (default 12). Lower it for a coarse structural sketch, raise it for dense medleys.',
         },
       },
       required: ['source'],
@@ -610,6 +653,9 @@ function makeTool(ctx, config) {
       }
       if (typeof args.staticPct === 'number' && Number.isFinite(args.staticPct)) {
         cli.push('--static-pct', String(args.staticPct))
+      }
+      if (typeof args.maxSections === 'number' && Number.isFinite(args.maxSections)) {
+        cli.push('--max-sections', String(Math.round(args.maxSections)))
       }
 
       const timeoutMs = config.timeoutMs || DEFAULT_TIMEOUT_MS

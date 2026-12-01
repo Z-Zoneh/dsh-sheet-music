@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Sheet music transcriber",
-    "description": "Transcribes audio or a video link into a chord chart and numbered notation.",
+    "description": "Transcribes audio or a video link into a chord chart and numbered notation, with a form analysis and a music appreciation report.",
     "detail": "docs/DETAIL.md"
   }
 }

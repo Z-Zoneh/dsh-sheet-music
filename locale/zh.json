@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "扒谱",
-    "description": "把音频或视频链接转成和弦谱与简谱。",
+    "description": "把音频或视频链接转成和弦谱与简谱，并给出曲式分析与音乐鉴赏报告。",
     "detail": "docs/DETAIL.md"
   }
 }
